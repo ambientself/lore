@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "lore": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/lore-run",
+      "args": ["mcp"]
+    }
+  }
+}

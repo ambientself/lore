@@ -1,0 +1,91 @@
+#!/bin/bash
+# lore-run: the plugin's bootstrap. Installs the pinned lore binary and bge-small model from
+# GitHub releases with `gh`, checks their SHA-256 against release.env, and runs lore.
+#
+# - `lore-run hook ...` never blocks or fails a session: if the binary is missing it starts the
+#   download in the background and exits 0 with no output.
+# - `lore-run mcp` downloads the binary before starting (about 5 MB); the model always loads in
+#   the background, and search works on keyword and graph until it arrives.
+# - Each download uses its own temp directory and lands with an atomic rename, so concurrent
+#   sessions cannot see half a file. A failed download keeps the last working version.
+# - LORE_RELEASE_DIR=<dir> takes assets from a local folder instead of GitHub (for testing).
+set -u
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=/dev/null
+. "$ROOT/release.env"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/lore"
+VDIR="$DATA/bin/$LORE_VERSION"
+BIN="$VDIR/lore"
+MDIR="$DATA/models/bge-small-en-v1.5"
+LOG="$DATA/bootstrap.log"
+mkdir -p "$DATA/bin" "$DATA/models" 2>/dev/null || exit 0
+
+log() { printf '%s %s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$*" >> "$LOG" 2>/dev/null; }
+
+# fetch TAG ASSET SHA DEST: download, verify, unpack into DEST (a directory) atomically.
+fetch() {
+  local tag=$1 asset=$2 sha=$3 dest=$4 tmp got
+  [ -d "$dest" ] && return 0
+  tmp=$(mktemp -d "$DATA/.dl.XXXXXX") || return 1
+  if [ -n "${LORE_RELEASE_DIR:-}" ]; then
+    cp "$LORE_RELEASE_DIR/$asset" "$tmp/" 2>>"$LOG"
+  else
+    command -v gh >/dev/null || { log "gh not found; install GitHub CLI and run gh auth login"; rm -rf "$tmp"; return 1; }
+    gh release download "$tag" -R "$LORE_REPO" -p "$asset" -D "$tmp" >>"$LOG" 2>&1
+  fi
+  if [ ! -f "$tmp/$asset" ]; then log "download failed: $LORE_REPO $tag $asset"; rm -rf "$tmp"; return 1; fi
+  got=$(shasum -a 256 "$tmp/$asset" | cut -d' ' -f1)
+  if [ "$got" != "$sha" ]; then log "checksum mismatch for $asset: got $got, want $sha"; rm -rf "$tmp"; return 1; fi
+  mkdir "$tmp/x" && tar -xzf "$tmp/$asset" -C "$tmp/x" 2>>"$LOG" || { log "cannot unpack $asset"; rm -rf "$tmp"; return 1; }
+  mkdir -p "$(dirname "$dest")"
+  # Another session may have won the race; either copy is the same verified file.
+  mv "$tmp/x" "$dest" 2>/dev/null || true
+  rm -rf "$tmp"
+  [ -d "$dest" ] && log "installed $asset"
+}
+
+install_bin() {
+  fetch "$LORE_BIN_TAG" "$LORE_BIN_ASSET" "$LORE_BIN_SHA256" "$VDIR" || return 1
+  [ -x "$BIN" ] || return 1
+  ln -sfn "$LORE_VERSION" "$DATA/bin/current"
+  # Put `lore` on PATH for `lore summarize --enable` and `lore purge`, unless something is there.
+  if [ -d "$HOME/.local/bin" ] && [ ! -e "$HOME/.local/bin/lore" ]; then
+    ln -s "$DATA/bin/current/lore" "$HOME/.local/bin/lore" 2>/dev/null
+  fi
+}
+
+install_model() { fetch "$LORE_MODEL_TAG" "$LORE_MODEL_ASSET" "$LORE_MODEL_SHA256" "$MDIR"; }
+
+in_background() { ( "$@" ) </dev/null >/dev/null 2>&1 & disown 2>/dev/null; }
+
+mode=${1:-}
+if [ "$mode" = _install ]; then
+  # One background installer at a time; a lock older than 30 minutes is stale.
+  L="$DATA/.install.lock"
+  [ -n "$(find "$L" -maxdepth 0 -mmin +30 2>/dev/null)" ] && rmdir "$L" 2>/dev/null
+  mkdir "$L" 2>/dev/null || exit 0
+  trap 'rmdir "$L" 2>/dev/null' EXIT
+  [ -x "$BIN" ] || install_bin
+  install_model
+  exit 0
+fi
+if [ ! -x "$BIN" ]; then
+  if [ "$mode" = hook ]; then
+    in_background "$0" _install
+    exit 0
+  fi
+  install_bin || true
+fi
+[ -d "$MDIR" ] || in_background "$0" _install
+
+# Fall back to the last version that installed, if this one did not.
+[ -x "$BIN" ] || BIN="$DATA/bin/current/lore"
+if [ ! -x "$BIN" ]; then
+  [ "$mode" = hook ] && exit 0
+  echo "lore: binary not installed yet; see $LOG" >&2
+  exit 1
+fi
+export LORE_MODEL_DIR="${LORE_MODEL_DIR:-$MDIR}"
+exec "$BIN" "$@"

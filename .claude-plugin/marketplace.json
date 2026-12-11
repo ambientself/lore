@@ -1,0 +1,11 @@
+{
+  "name": "lore",
+  "owner": { "name": "DevEx" },
+  "plugins": [
+    {
+      "name": "lore",
+      "source": "./plugin",
+      "description": "Local memory of your past Claude Code sessions: search, digests and findings, all on your Mac"
+    }
+  ]
+}
