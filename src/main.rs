@@ -1,5 +1,5 @@
 //! lore: one binary for the DevEx knowledge store. Phase 1 serves the existing store read-only
-//! over MCP stdio, with the same six tools and output as the Python server it replaces.
+//! over MCP stdio. Six of its seven tools match the output of the Python server it replaces.
 
 mod base;
 mod bge;
@@ -8,6 +8,7 @@ mod forget;
 mod py;
 mod retrieval;
 mod sessions;
+mod stats;
 mod store;
 mod summaries;
 mod tools;
@@ -616,12 +617,36 @@ fn golden(argv: &[String]) -> i32 {
     }
 }
 
+/// `lore stats`: the same report as the `knowledge_stats` tool.
+fn stats_cmd(argv: &[String]) -> i32 {
+    let (mut db, mut days) = (default_db_path(), stats::DEFAULT_DAYS);
+    let mut i = 0;
+    while i < argv.len() {
+        let val = argv.get(i + 1).cloned().unwrap_or_default();
+        match argv[i].as_str() {
+            "--db" => db = expand(PathBuf::from(val)),
+            "--days" => match val.parse() { Ok(n) => days = n, Err(_) => { eprintln!("lore stats: bad --days {val}"); return 2; } },
+            other => { eprintln!("lore stats: unknown argument {other}"); return 2; }
+        }
+        i += 2;
+    }
+    let store = match retrieval::Store::open_lite(&db) {
+        Ok(s) => s,
+        Err(e) => { eprintln!("lore stats: cannot open {}: {e}", db.display()); return 1; }
+    };
+    match stats::stats(&store, &usage_log_path(), days) {
+        Ok(t) => { println!("{t}"); 0 }
+        Err(e) => { eprintln!("lore stats: {e}"); 1 }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
         Some("mcp") => mcp(args.get(1).map(|p| expand(PathBuf::from(p))).unwrap_or_else(default_db_path)),
         Some("sync") => sync(&args[1..]),
         Some("summarize") => summarize(&args[1..]),
+        Some("stats") => stats_cmd(&args[1..]),
         Some("forget") => forget_cmd(&args[1..]),
         Some("migrate") => migrate(&args[1..]),
         Some("hook") => hook(&args[1..]),
@@ -633,7 +658,7 @@ fn main() {
             0
         }
         _ => {
-            eprintln!("usage: lore mcp [path-to-knowledge.db]\n       lore sync [--db PATH] [--projects-dir DIR] [--paths FILE...] [--since YYYY-MM-DD] [--quiet-minutes N] [--force] [--limit N] [--no-subagents] [--verbose] [--wait] [--embed-limit N | --no-embed] [--retain-days N] [--if-stale MIN] [--background]\n       lore forget <session-id | repo:name> [--db PATH]\n       lore migrate [--db PATH]\n       lore hook session-start   (reads the hook JSON on stdin)\n       lore purge [--yes]\n       lore base build [--steps repos,tf,ingest(-repos|-tf),readmes] [--db PATH] [--out DIR] [--org tkww] [--topic T] [--seed FILE] [--tf-seed FILE] [--tf-repos FILE] [--state DIR] [--tree-ttl 7] [--jobs 10] [--readme-limit N]\n       lore summarize [--enable | --disable | --status] [--db PATH] [--notes-dir DIR] [--batch 5] [--model haiku] [--timeout 180] [--budget 600] [--daily-cap 40] [--session ID]");
+            eprintln!("usage: lore mcp [path-to-knowledge.db]\n       lore sync [--db PATH] [--projects-dir DIR] [--paths FILE...] [--since YYYY-MM-DD] [--quiet-minutes N] [--force] [--limit N] [--no-subagents] [--verbose] [--wait] [--embed-limit N | --no-embed] [--retain-days N] [--if-stale MIN] [--background]\n       lore stats [--days N] [--db PATH]\n       lore forget <session-id | repo:name> [--db PATH]\n       lore migrate [--db PATH]\n       lore hook session-start   (reads the hook JSON on stdin)\n       lore purge [--yes]\n       lore base build [--steps repos,tf,ingest(-repos|-tf),readmes] [--db PATH] [--out DIR] [--org tkww] [--topic T] [--seed FILE] [--tf-seed FILE] [--tf-repos FILE] [--state DIR] [--tree-ttl 7] [--jobs 10] [--readme-limit N]\n       lore summarize [--enable | --disable | --status] [--db PATH] [--notes-dir DIR] [--batch 5] [--model haiku] [--timeout 180] [--budget 600] [--daily-cap 40] [--session ID]");
             2
         }
     };
