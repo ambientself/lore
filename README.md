@@ -1,7 +1,7 @@
 # lore
 
 lore is a local memory for Claude Code in one binary. It reads your Claude Code transcripts,
-redacts secrets, and keeps them in a SQLite store on your Mac that Claude can search through six
+redacts secrets, and keeps them in a SQLite store on your Mac that Claude can search through seven
 MCP tools. When a session starts, it tells Claude what earlier sessions in the same repo did.
 Nothing leaves your machine unless you turn on summaries.
 
@@ -19,7 +19,7 @@ in the background; search is ready a few seconds later. You need `gh` logged in 
 this repo. Apple silicon Macs only for now.
 
 Tools: `knowledge_search`, `knowledge_sql`, `knowledge_entity`, `knowledge_sessions`,
-`knowledge_findings`, `knowledge_overview`. The `knowledge` skill tells Claude when to use them.
+`knowledge_findings`, `knowledge_overview`, `knowledge_stats`. The `knowledge` skill tells Claude when to use them.
 
 ## Commands
 
@@ -29,6 +29,7 @@ Tools: `knowledge_search`, `knowledge_sql`, `knowledge_entity`, `knowledge_sessi
 | `lore hook session-start` | Prints a digest of earlier sessions in this repo, then starts a background sync. About 50 ms; on any error it prints nothing and exits 0 |
 | `lore sync` | Ingests new or grown transcripts and embeds new chunks. `--if-stale MIN` skips if a sync ran recently; overlapping runs skip rather than queue |
 | `lore summarize --enable` | Opts in to session summaries; after that `lore summarize` runs a bounded batch |
+| `lore stats [--days N]` | Tool calls per day and per tool, latency, store size by table, and content counts. Same report as `knowledge_stats`; never prints logged queries |
 | `lore forget <session-id \| repo:name>` | Removes those sessions and everything derived from them, and never re-ingests them |
 | `lore migrate` | Backs the store up read-only to `knowledge.db.pre-migrate`, re-embeds every chunk made with another model, then compacts. Resumable |
 | `lore purge [--yes]` | Lists, then deletes, the store, its backup and lore's state. Transcripts, binary and model stay |

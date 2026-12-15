@@ -1,4 +1,5 @@
-//! The six read-only knowledge_* tools. A port of kb/mcp_server.py with the same text output.
+//! The seven read-only knowledge_* tools. All but knowledge_stats are a port of kb/mcp_server.py
+//! with the same text output.
 
 use crate::py::{self, str_, str_opt, truthy};
 use crate::retrieval::{self, Store};
@@ -49,7 +50,11 @@ pub fn tools() -> Value {
              "limit": {"type": "integer", "default": 20, "description": "Max findings (1-50)."}}}},
         {"name": "knowledge_overview",
          "description": "What the store contains: sources with their generation timestamps, entity counts by kind, relation counts by type. Call this before concluding something is absent, so you can tell 'not in the store' from 'the store does not cover that'.",
-         "inputSchema": {"type": "object", "properties": {}}}
+         "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "knowledge_stats",
+         "description": "How much lore itself is used and how big its store is: tool calls per day and per tool with outcomes and latency, database size on disk by table, session and chunk counts, and last sync. Use this for questions about lore's own usage, size or health; for what the store covers use knowledge_overview.",
+         "inputSchema": {"type": "object", "properties": {
+             "days": {"type": "integer", "default": crate::stats::DEFAULT_DAYS, "description": "Usage window in days (1-3650)."}}}}
     ])
 }
 
@@ -472,6 +477,7 @@ pub fn call(store: &Store, name: &str, args: &Map<String, Value>) -> (String, bo
         "knowledge_sessions" => sessions(store, args),
         "knowledge_findings" => findings_tool(store, args),
         "knowledge_overview" => overview(store),
+        "knowledge_stats" => py::int_or(args, "days", crate::stats::DEFAULT_DAYS).and_then(|d| crate::stats::stats(store, &crate::usage_log_path(), d)),
         _ => Ok(format!("Unknown tool: {name}")),
     };
     match r {

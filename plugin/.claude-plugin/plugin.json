@@ -1,6 +1,6 @@
 {
   "name": "lore",
-  "description": "A local memory for Claude Code: indexes your own sessions on this Mac and gives Claude six read-only search tools over them, plus a short digest of earlier work in the repo at session start. Nothing leaves the machine unless you turn on summaries.",
+  "description": "A local memory for Claude Code: indexes your own sessions on this Mac and gives Claude seven read-only tools over them, plus a short digest of earlier work in the repo at session start. Nothing leaves the machine unless you turn on summaries.",
   "version": "0.4.0",
   "author": { "name": "TKWW DevEx" },
   "keywords": ["memory", "knowledge", "sessions", "mcp", "search"]

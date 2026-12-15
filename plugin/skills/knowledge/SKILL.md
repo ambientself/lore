@@ -1,11 +1,11 @@
 ---
 name: knowledge
-description: How to use lore, the local memory of past Claude Code sessions on this Mac, through its MCP tools (knowledge_search, knowledge_sessions, knowledge_findings, knowledge_entity, knowledge_sql, knowledge_overview). Use it whenever the question is what earlier sessions found, decided or tried ("have we hit this before", "what did we decide about X", "which sessions touched this repo", "what do we know about Y"), at the start of work in a repo that has history, and before debugging an error, failed plan, broken build or deploy in a repo, Terraform root or service the store knows, to check whether it was already hit and fixed.
+description: How to use lore, the local memory of past Claude Code sessions on this Mac, through its MCP tools (knowledge_search, knowledge_sessions, knowledge_findings, knowledge_entity, knowledge_sql, knowledge_overview, knowledge_stats). Use it whenever the question is what earlier sessions found, decided or tried ("have we hit this before", "what did we decide about X", "which sessions touched this repo", "what do we know about Y"), at the start of work in a repo that has history, and before debugging an error, failed plan, broken build or deploy in a repo, Terraform root or service the store knows, to check whether it was already hit and fixed.
 ---
 
 # lore: memory of past sessions
 
-lore keeps a SQLite store on this Mac and serves it read-only through six MCP tools. A
+lore keeps a SQLite store on this Mac and serves it read-only through seven MCP tools. A
 background sync adds each Claude Code session about 20 minutes after it goes idle. It holds:
 
 - **Sessions** (trust `crawled-untrusted`): every top-level and subagent transcript, with
@@ -29,6 +29,7 @@ old it is.
 | Exact counts and lists | `knowledge_sql` (SELECT only, 200 rows) |
 | Anything phrased in words | `knowledge_search`, then pivot to `knowledge_entity` on a hit |
 | About to say "not in the store" | `knowledge_overview` first: absent, or not covered? |
+| How much lore is used, how big its database is | `knowledge_stats` (`days`, default 30) |
 
 Entity ids look like `repo:<name>`, `session:<uuid>`, `finding:<hash>`, `jira_issue:ABC-123`,
 `tf_root:<repo>:<path>`. Edges: `session -in_repo-> repo`, `session -mentions-> jira_issue|repo`,
