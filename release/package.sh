@@ -23,7 +23,7 @@ sha() { shasum -a 256 "$OUT/$1" | cut -d' ' -f1; }
 cat > plugin/release.env <<PIN
 # Pinned by release/package.sh. The bootstrap installs exactly these files.
 LORE_VERSION=$VERSION
-LORE_REPO=tkwwlab/lore
+LORE_REPO=ambientself/lore
 LORE_BIN_TAG=v$VERSION
 LORE_BIN_ASSET=$BIN_ASSET
 LORE_BIN_SHA256=$(sha "$BIN_ASSET")

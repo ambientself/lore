@@ -8,7 +8,7 @@ Nothing leaves your machine unless you turn on summaries.
 ## Install
 
 ```text
-/plugin marketplace add tkwwlab/lore
+/plugin marketplace add ambientself/lore
 /plugin install lore@lore
 ```
 
