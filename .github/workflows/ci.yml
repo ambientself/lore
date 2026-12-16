@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    name: Scripts and version pins
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Shellcheck
+        run: shellcheck --severity=warning plugin/bin/lore-run release/package.sh
+      - name: Versions agree
+        run: |
+          cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          plugin=$(jq -r .version plugin/.claude-plugin/plugin.json)
+          pin=$(sed -n 's/^LORE_VERSION=//p' plugin/release.env)
+          echo "Cargo.toml=$cargo plugin.json=$plugin release.env=$pin"
+          [ "$cargo" = "$plugin" ] && [ "$cargo" = "$pin" ] || {
+            echo "::error::Versions differ. Run release/package.sh after changing Cargo.toml."
+            exit 1
+          }
+
+  test:
+    name: Clippy and tests
+    # candle is built with Metal and Accelerate, so this only compiles on a Mac.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Fails on clippy's correctness lints; style lints only warn.
+      - name: Clippy
+        run: cargo clippy --locked --all-targets
+      # The embedding test skips itself when the model is missing, so install it first. This also
+      # exercises the plugin's bootstrap: release download, checksum and unpack.
+      - name: Install the pinned model
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          plugin/bin/lore-run _install
+          cat ~/.local/share/lore/bootstrap.log
+          test -f ~/.local/share/lore/models/bge-small-en-v1.5/model.safetensors
+      - name: Tests
+        env:
+          LORE_CPU: "1" # hosted Macs have no dependable GPU
+        run: cargo test --locked
