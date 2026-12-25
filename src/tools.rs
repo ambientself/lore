@@ -27,7 +27,7 @@ pub fn tools() -> Value {
              "limit": {"type": "integer", "default": 5, "description": "Max results (1-20)."}},
            "required": ["query"]}},
         {"name": "knowledge_sql",
-         "description": format!("Run a read-only SQL query against the store. Use this for COUNTS and structural questions, where an exact number matters and an estimate does not do.\n\nTables: entities(id, kind, key, name, attrs JSON, trust), relations(src_id, dst_id, rel_type, attrs JSON, provenance), documents(id, entity_id, title, uri, body, trust), chunks(id, document_id, entity_id, heading_path, content, trust).\nEntity kinds: repo, team, zone, tf_root, tf_module, aws_account, aws_resource, app, confluence_page, confluence_space.\nRelation types: owned_by, in_zone, declares, consumes, in_account, tagged_app, in_space, child_of, links_to.\n\nWrites are impossible (the database is opened read-only). At most {SQL_ROW_CAP} rows are returned."),
+         "description": format!("Run a read-only SQL query against the store. Use this for COUNTS and structural questions, where an exact number matters and an estimate does not do.\n\nTables: entities(id, kind, key, name, attrs JSON, trust), relations(src_id, dst_id, rel_type, attrs JSON, provenance), documents(id, entity_id, title, uri, body, trust), chunks(id, document_id, entity_id, heading_path, content, trust).\nEntity kinds: repo, team, zone, tf_root, tf_module, aws_account, aws_resource, app, confluence_page, confluence_space, jira_issue, session, finding.\nRelation types: owned_by, in_zone, declares, consumes, in_account, tagged_app, in_space, child_of, links_to; for sessions: in_repo (session -> repo), mentions (session -> repo, jira_issue, aws_account, confluence_page), part_of (subagent session -> parent session), found (session -> finding), about (finding -> repo, jira_issue, aws_account, confluence_page).\nIds are `<kind>:<key>`, e.g. repo:otto-ai, session:<uuid>. Session attrs include title, cwd, repo, git_branch, started_at, ended_at, turns, summary_path, parent_session (set on subagents); finding attrs include text, session, ordinal.\n\nWrites are impossible (the database is opened read-only). At most {SQL_ROW_CAP} rows are returned."),
          "inputSchema": {"type": "object", "properties": {"sql": {"type": "string"}}, "required": ["sql"]}},
         {"name": "knowledge_entity",
          "description": "Show one entity with its attributes and graph edges. Ids look like `repo:s3-module-tf`, `aws_account:307646449429`, `zone:platform`, `confluence_page:3578462288`. Use it to pivot from a search hit into what that thing connects to.",
@@ -35,7 +35,7 @@ pub fn tools() -> Value {
         {"name": "knowledge_sessions",
          "description": format!("Past Claude Code sessions, newest first, with title, date, branch and the first finding of each summarised session. Scope by repo (e.g. aws-infrastructure-tf), by cwd, or by an entity id (sessions that mention it, ran in it, or have a finding about it). Use this for 'what happened recently' or 'which sessions touched X'; knowledge_search has no notion of time. Session ids resume with `claude --resume <id>`.\n\n{UNTRUSTED_NOTE}"),
          "inputSchema": {"type": "object", "properties": {
-             "repo": {"type": "string", "description": "Repo key, e.g. otto-ai."},
+             "repo": {"type": "string", "description": "Repo key (GitHub name, e.g. otto-ai or tkwwlab/atlantis-poc). A folder name under ~/code also works."},
              "cwd": {"type": "string", "description": "A directory; resolves to its repo."},
              "entity": {"type": "string", "description": "Entity id, e.g. repo:tf-modules or jira_issue:DEVEX-15825."},
              "since": {"type": "string", "description": "YYYY-MM-DD lower bound."},
@@ -238,9 +238,59 @@ fn resolve_repo(cwd: &str) -> Option<String> {
 const TOP_LEVEL: &str = "json_extract(e.attrs, '$.parent_session') IS NULL";
 const ORDER: &str = "ORDER BY COALESCE(json_extract(e.attrs, '$.ended_at'), json_extract(e.attrs, '$.started_at')) DESC";
 
+fn repo_exists(store: &Store, key: &str) -> bool {
+    store.db.query_row("SELECT 1 FROM entities WHERE id = ?", [format!("repo:{key}")], |_| Ok(())).is_ok()
+}
+
+/// Turn what a caller passed as `repo` into a stored repo key. Callers often pass the folder
+/// name under ~/code (otto) or a bare name (atlantis-poc) where the key is the GitHub name
+/// (otto-ai) or owner-prefixed (tkwwlab/atlantis-poc). Unmatched input is returned unchanged.
+fn canonical_repo(store: &Store, repo: &str) -> String {
+    let r = repo.strip_prefix("repo:").unwrap_or(repo).trim_matches('/');
+    if r.is_empty() {
+        return String::new();
+    }
+    // A folder under ~/code wins over an exact key: sessions are filed under the folder's
+    // remote, and the base graph can also hold a stub entity named after the folder
+    // (repo:platformx beside repo:agent-platform-ai-poc) that has no sessions.
+    if !r.contains('/') && code_dir().join(r).is_dir() {
+        if let Some(k) = resolve_repo(&code_dir().join(r).to_string_lossy()) {
+            if repo_exists(store, &k) {
+                return k;
+            }
+        }
+    }
+    if repo_exists(store, r) {
+        return r.to_string();
+    }
+    let name = r.rsplit('/').next().unwrap_or(r);
+    let keys: Vec<String> = store
+        .db
+        .prepare_cached("SELECT key FROM entities WHERE kind = 'repo' AND (lower(key) = lower(?1) OR lower(key) LIKE '%/' || lower(?2)) LIMIT 2")
+        .and_then(|mut st| st.query_map([r, name], |row| row.get(0))?.collect())
+        .unwrap_or_default();
+    if keys.len() == 1 { keys[0].clone() } else { r.to_string() }
+}
+
+/// Repo keys that contain `repo`, for a "did you mean" hint when nothing matched.
+fn similar_repos(store: &Store, repo: &str) -> Vec<String> {
+    let name = repo.strip_prefix("repo:").unwrap_or(repo).rsplit('/').next().unwrap_or(repo).to_lowercase();
+    if name.len() < 3 {
+        return vec![];
+    }
+    store
+        .db
+        .prepare_cached("SELECT key FROM entities WHERE kind = 'repo' AND instr(lower(key), ?) > 0 ORDER BY length(key) LIMIT 5")
+        .and_then(|mut st| st.query_map([name], |row| row.get(0))?.collect())
+        .unwrap_or_default()
+}
+
 fn list_sessions(store: &Store, cwd: &str, mut repo: String, entity: &str, recent: usize, since: &str) -> R<(Vec<Map<String, Value>>, usize, String)> {
     if !cwd.is_empty() && repo.is_empty() && entity.is_empty() {
         repo = resolve_repo(cwd).unwrap_or_default();
+    }
+    if !repo.is_empty() && entity.is_empty() {
+        repo = canonical_repo(store, &repo);
     }
     let (sql, params, scope): (String, Vec<String>, String) = if !entity.is_empty() {
         (format!("SELECT e.id, e.attrs FROM entities e WHERE e.kind = 'session' AND {TOP_LEVEL} AND (e.id IN (SELECT r.src_id FROM relations r WHERE r.dst_id = ? AND r.rel_type IN ('in_repo', 'mentions')) OR e.id IN (SELECT f.src_id FROM relations a JOIN relations f ON f.dst_id = a.src_id AND f.rel_type = 'found' WHERE a.dst_id = ? AND a.rel_type = 'about')) {ORDER}"),
@@ -378,6 +428,13 @@ fn sessions(store: &Store, args: &Map<String, Value>) -> R<String> {
         &py::str_or_empty(args, "since"),
     )?;
     if rows.is_empty() {
+        let repo = py::str_or_empty(args, "repo");
+        if !repo.is_empty() && !repo_exists(store, &canonical_repo(store, &repo)) {
+            let near = similar_repos(store, &repo);
+            if !near.is_empty() {
+                return Ok(format!("No repo with key '{repo}'. Repo keys are GitHub names; did you mean: {}? Passing cwd (the folder path) also resolves to the right key.", near.join(", ")));
+            }
+        }
         return Ok(format!("No sessions in {scope}. Call knowledge_overview to see what the store covers, or knowledge_sessions with no scope for the newest overall."));
     }
     let mut out = vec![format!("{} of {total} session(s) in {scope}, newest first. {UNTRUSTED_NOTE}", rows.len()), String::new()];
